@@ -1,0 +1,82 @@
+name: launch-logcat
+# ============================================================================
+# Self-test loop for the PATCHED clone (com.applisto.appclonez).
+# Pulls the latest patched APK from the box serve link, installs it on a rooted
+# x86_64 AVD, launches it, and captures logcat — so the crash/launch result is
+# read from the artifact instead of the user couriering a screenshot.
+# The patched reconstruction clone ships x86_64 libs, so it runs on a stock AVD.
+# Run: Actions -> launch-logcat -> Run workflow.
+# ============================================================================
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: 'URL of the APK to test'
+        default: 'https://204-168-163-118.sslip.io/dl-bd4bf13b8b33/appcloner-clone-sinknoop-20261210.apk'
+      api-level:
+        description: 'AVD API level'
+        default: '34'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download the patched APK
+        run: |
+          set -e
+          curl -fL -o app.apk "${{ github.event.inputs.apk_url }}"
+          ls -l app.apk
+          # record which build this is
+          sha256sum app.apk | tee apk.sha256
+
+      - name: Install + launch + capture logcat
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ github.event.inputs.api-level }}
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device
+            adb logcat -c || true
+            adb install -r -g app.apk || adb install -r app.apk
+            PKG=com.applisto.appclonez
+            # launch the main/launcher activity
+            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 || true
+            # give it time to crash-or-live, then poll the process
+            for i in $(seq 1 12); do
+              sleep 5
+              PID=$(adb shell pidof "$PKG" | tr -d '\r')
+              echo "t=$((i*5))s pid=${PID:-none}"
+            done
+            echo "===== final process state ====="
+            adb shell "ps -A | grep appclonez" || echo "(process not running)"
+            echo "===== logcat (crash/SKO/package lines) ====="
+            adb logcat -d -v time > full-logcat.txt
+            grep -iE "appclonez|appcloner|SKO|NullPointer|FATAL|AndroidRuntime|SIGSEGV|invokeSuspend|ACRA" full-logcat.txt | tail -200 | tee crash.txt || true
+            # exit-info (reason for any death)
+            adb shell dumpsys activity exit-info "$PKG" > exit-info.txt 2>&1 || true
+            tail -40 exit-info.txt || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-logcat
+          path: |
+            apk.sha256
+            crash.txt
+            full-logcat.txt
+            exit-info.txt
+          if-no-files-found: warn
