@@ -1,0 +1,109 @@
+name: frida-trace
+# ============================================================================
+# Track B — run App Cloner 4.0.10 under Frida on a rooted x86_64 AVD and trace
+# the anti-emulator/anti-frida checks, the LSParanoid ha.a dispatch, and every
+# signer read. Public repo = free unlimited Actions. The APK is committed
+# ENCRYPTED (app/*.apk.enc) and decrypted at runtime from the APK_DECRYPT_KEY
+# secret, so the proprietary binary is never published in usable form.
+#
+# Run: Actions -> frida-trace -> Run workflow (choose target).
+# Output: the run log is printed to the job log AND uploaded as the
+#         "frida-trace-log" artifact.
+#
+# STATUS: iteration-1 RECON. Expected to MAP which DexProtector check fires
+# (read the artifact), then iterate on frida/trace.js. Not a guaranteed bypass.
+# ============================================================================
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'which APK to run'
+        type: choice
+        default: original
+        options: [original]   # clone target added once the resigned clone APK is committed
+      api-level:
+        description: 'AVD API level'
+        default: '34'
+
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM (required for a fast AVD on public runners)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+
+      - name: Install frida-tools (host)
+        run: pip install frida-tools
+
+      - name: Decrypt the APK
+        env:
+          APK_DECRYPT_KEY: ${{ secrets.APK_DECRYPT_KEY }}
+        run: |
+          set -e
+          test -n "$APK_DECRYPT_KEY" || { echo "::error::APK_DECRYPT_KEY secret is not set"; exit 1; }
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in app/original-4.0.10.apk.enc -out app.apk -pass "pass:$APK_DECRYPT_KEY"
+          ls -l app.apk
+
+      - name: Fetch matching frida-server (x86_64)
+        run: |
+          set -e
+          FV=$(frida --version)
+          echo "frida version = $FV"
+          curl -fL -o fs.xz \
+            "https://github.com/frida/frida/releases/download/$FV/frida-server-$FV-android-x86_64.xz"
+          unxz fs.xz
+          mv fs frida-server
+          chmod +x frida-server
+          ls -l frida-server
+
+      - name: Run under Frida on a rooted AVD
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ github.event.inputs.api-level }}
+          arch: x86_64
+          target: google_apis          # google_apis (non-Play) image is rootable via `adb root`
+          force-avd-creation: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none
+          disable-animations: true
+          script: |
+            set -x
+            adb root
+            adb wait-for-device
+            # push + start frida-server as root under a non-default name/location
+            adb push frida-server /data/local/tmp/fs
+            adb shell "chmod 755 /data/local/tmp/fs"
+            adb shell "nohup /data/local/tmp/fs -l 127.0.0.1:0 >/data/local/tmp/fs.out 2>&1 &" || \
+              adb shell "su 0 sh -c 'nohup /data/local/tmp/fs >/data/local/tmp/fs.out 2>&1 &'"
+            sleep 5
+            adb shell "cat /data/local/tmp/fs.out" || true
+            # install + spawn-gated trace
+            adb install -r -g app.apk || adb install -r app.apk
+            PKG=com.applisto.appcloner
+            # spawn gated; 150s wall cap; never fail the job (recon run)
+            timeout 150 frida -U -f "$PKG" -l frida/trace.js -o run.log --runtime=v8 || true
+            echo "===== run.log ====="
+            cat run.log || echo "(no run.log)"
+            # pull the device-side logcat for the target for cross-reference
+            adb logcat -d -v time | grep -iE "appcloner|SKO|dexprotector|SIGSEGV|FATAL" > logcat.txt || true
+            tail -200 logcat.txt || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frida-trace-log
+          path: |
+            run.log
+            logcat.txt
+          if-no-files-found: warn

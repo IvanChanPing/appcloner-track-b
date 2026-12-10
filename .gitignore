@@ -1,0 +1,6 @@
+app.apk
+*.log
+logcat.txt
+frida-server
+fs
+fs.xz
