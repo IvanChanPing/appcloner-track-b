@@ -17,9 +17,11 @@ while IFS= read -r line; do
   esac
 done < "/proc/$p/maps"
 if [ -z "$region" ]; then echo "NO-ANON-REGION"; exit 1; fi
-off=$(( region + 0xb4daa3 - 0x30000 ))
-blk=$(( off / 4096 ))
-winstart=$(( blk * 4096 ))
-dd if="/proc/$p/mem" bs=4096 skip="$blk" count=192 of=/data/local/tmp/ac.anondump 2>/dev/null
+# toybox dd truncates a 48-bit block-skip to 32 bits; use a big bs so the block count fits 32 bits.
+bs=131072
+off=$(( region + 0xb4daa3 - 0x80000 ))
+blk=$(( off / bs ))
+winstart=$(( blk * bs ))
+dd if="/proc/$p/mem" bs="$bs" skip="$blk" count=16 of=/data/local/tmp/ac.anondump 2>/dev/null
 printf 'DUMPED region=0x%x end=0x%x winstart=0x%x tgkill_vma=0x%x size=%s\n' \
   "$region" "$regend" "$winstart" "$(( region + 0xb4daa3 ))" "$(wc -c < /data/local/tmp/ac.anondump 2>/dev/null)"
