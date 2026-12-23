@@ -10,7 +10,8 @@ function bt(ctx, mode) {
 }
 
 ['kill', 'tgkill', 'raise', 'abort', 'exit', '_exit', 'syscall'].forEach(function (n) {
-  var a = Module.findExportByName(null, n);
+  var a = null;
+  try { a = Module.getGlobalExportByName(n); } catch (e) { }
   if (!a) return;
   Interceptor.attach(a, {
     onEnter: function (args) {
@@ -24,7 +25,8 @@ function bt(ctx, mode) {
   });
 });
 
-var lp = Module.findExportByName(null, '__android_log_print');
+var lp = null;
+try { lp = Module.getGlobalExportByName('__android_log_print'); } catch (e) { }
 if (lp) Interceptor.attach(lp, {
   onEnter: function (args) {
     try {
