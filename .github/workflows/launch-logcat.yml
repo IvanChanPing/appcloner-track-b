@@ -50,30 +50,7 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none
           disable-animations: true
           script: |
-            set -x
-            adb wait-for-device
-            adb logcat -c || true
-            adb install -r -g app.apk || adb install -r app.apk
-            PKG="${{ github.event.inputs.pkg }}"
-            # launch the main/launcher activity
-            adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 || true
-            # give it time to crash-or-live, then poll the process
-            for i in $(seq 1 12); do
-              sleep 5
-              PID=$(adb shell pidof "$PKG" | tr -d '\r')
-              echo "t=$((i*5))s pid=${PID:-none}"
-            done
-            echo "===== final process state ====="
-            adb shell "ps -A | grep appclon" || echo "(process not running)"
-            adb exec-out screencap -p > screen.png 2>/dev/null || true
-            adb shell uiautomator dump /sdcard/ui.xml 2>/dev/null || true
-            adb pull /sdcard/ui.xml ui.xml 2>/dev/null || true
-            echo "===== logcat (crash/SKO/package lines) ====="
-            adb logcat -d -v time > full-logcat.txt
-            grep -iE "appclonez|appcloner|SKO|NullPointer|FATAL|AndroidRuntime|SIGSEGV|invokeSuspend|ACRA" full-logcat.txt | tail -200 | tee crash.txt || true
-            # exit-info (reason for any death)
-            adb shell dumpsys activity exit-info "$PKG" > exit-info.txt 2>&1 || true
-            tail -40 exit-info.txt || true
+            set -x; adb wait-for-device; adb logcat -c || true; adb install -r -g app.apk || adb install -r app.apk; PKG="${{ github.event.inputs.pkg }}"; adb shell am start -W -n "$PKG/com.applisto.appcloner.activity.StartActivity" || true; for i in $(seq 1 12); do sleep 5; PID=$(adb shell pidof "$PKG" | tr -d '\r'); echo "t=$((i*5))s pid=${PID:-none}"; done; echo "===== final process state ====="; adb shell "ps -A | grep appclon" || echo "(process not running)"; adb exec-out screencap -p > screen.png 2>/dev/null || true; adb shell uiautomator dump /sdcard/ui.xml 2>/dev/null || true; adb pull /sdcard/ui.xml ui.xml 2>/dev/null || true; echo "===== logcat (crash/SKO/package lines) ====="; adb logcat -d -v time > full-logcat.txt; grep -iE "appclonez|appcloner|SKO|NullPointer|FATAL|AndroidRuntime|SIGSEGV|SIGABRT|invokeSuspend|ACRA|dexprotector" full-logcat.txt | tail -200 | tee crash.txt || true; adb shell dumpsys activity exit-info "$PKG" > exit-info.txt 2>&1 || true; tail -40 exit-info.txt || true
 
       - name: Upload logs
         if: always()
