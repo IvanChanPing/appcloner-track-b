@@ -21,12 +21,17 @@ adb shell 'rm -f /data/local/tmp/ac.strace* /data/local/tmp/ac.maps'
 adb shell setprop wrap.com.applisto.appcloner /data/local/tmp/w.sh
 echo "wrap prop = $(adb shell getprop wrap.com.applisto.appcloner)"
 
-# snapshot the ephemeral maps while the app is alive
-adb shell 'for i in $(seq 1 600); do p=$(pidof com.applisto.appcloner 2>/dev/null); if [ -n "$p" ]; then cat /proc/$p/maps > /data/local/tmp/ac.maps 2>/dev/null; fi; done' &
+# snapshot the ephemeral maps while the app is alive (bounded, backgrounded)
+timeout 45 adb shell 'for i in $(seq 1 150); do p=$(pidof com.applisto.appcloner 2>/dev/null); [ -n "$p" ] && cat /proc/$p/maps > /data/local/tmp/ac.maps 2>/dev/null; sleep 0.3; done' &
 POLL=$!
 
-adb shell am start -W -n com.applisto.appcloner/com.applisto.appcloner.activity.StartActivity || true
-for i in $(seq 1 15); do adb shell 'test -s /data/local/tmp/ac.strace' 2>/dev/null && break; sleep 1; done
+# launch WITHOUT -W (the app self-restart-loops, so -W never returns -> hang); relaunch a few times
+# so the wrapped strace captures at least one full launch->kill. Each launch is timeout-bounded.
+for n in 1 2 3; do
+  timeout 30 adb shell am start -n com.applisto.appcloner/com.applisto.appcloner.activity.StartActivity >/dev/null 2>&1 || true
+  sleep 3
+done
+sleep 4
 kill "$POLL" 2>/dev/null || true
 
 adb pull /data/local/tmp/ac.strace . 2>/dev/null || echo "NO ac.strace (strace absent or wrap.<pkg> not honored)"
