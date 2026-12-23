@@ -16,6 +16,9 @@ on:
       api-level:
         description: 'AVD API level'
         default: '34'
+      pkg:
+        description: 'package to launch'
+        default: 'com.applisto.appcloner'
 
 jobs:
   run:
@@ -51,7 +54,7 @@ jobs:
             adb wait-for-device
             adb logcat -c || true
             adb install -r -g app.apk || adb install -r app.apk
-            PKG=com.applisto.appclonez
+            PKG="${{ github.event.inputs.pkg }}"
             # launch the main/launcher activity
             adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 || true
             # give it time to crash-or-live, then poll the process
@@ -61,7 +64,10 @@ jobs:
               echo "t=$((i*5))s pid=${PID:-none}"
             done
             echo "===== final process state ====="
-            adb shell "ps -A | grep appclonez" || echo "(process not running)"
+            adb shell "ps -A | grep appclon" || echo "(process not running)"
+            adb exec-out screencap -p > screen.png 2>/dev/null || true
+            adb shell uiautomator dump /sdcard/ui.xml 2>/dev/null || true
+            adb pull /sdcard/ui.xml ui.xml 2>/dev/null || true
             echo "===== logcat (crash/SKO/package lines) ====="
             adb logcat -d -v time > full-logcat.txt
             grep -iE "appclonez|appcloner|SKO|NullPointer|FATAL|AndroidRuntime|SIGSEGV|invokeSuspend|ACRA" full-logcat.txt | tail -200 | tee crash.txt || true
@@ -79,4 +85,6 @@ jobs:
             crash.txt
             full-logcat.txt
             exit-info.txt
+            screen.png
+            ui.xml
           if-no-files-found: warn
