@@ -52,6 +52,7 @@ jobs:
             ac.strace
             ac.maps
             ac.anondump
+            anon.bin
             ac.dumplog
             full-logcat.txt
           if-no-files-found: warn
