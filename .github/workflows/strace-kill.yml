@@ -1,0 +1,54 @@
+name: strace-kill
+# Launch deprotected com.applisto.appcloner under strace via Android wrap.<pkg> on a
+# rooted x86_64 AVD, to catch the kill/tgkill/tkill that self-SIGKILLs it at launch
+# and (with -i + /proc/pid/maps) name the owning .so. Non-Frida (no ptrace-of-ours).
+# Run: Actions -> strace-kill -> Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: 'URL of the APK to test'
+        default: 'https://204-168-163-118.sslip.io/trackers/static/appcloner-deprotect-1798037624.apk'
+      api-level:
+        description: 'AVD API level'
+        default: '34'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Download the APK
+        run: |
+          set -e
+          curl -fL -o app.apk "${{ github.event.inputs.apk_url }}"
+          ls -l app.apk
+          sha256sum app.apk | tee apk.sha256
+      - name: strace kill via wrap.pkg
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ github.event.inputs.api-level }}
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none
+          disable-animations: true
+          script: bash "$GITHUB_WORKSPACE/ci/run-strace.sh"
+      - name: Upload trace
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: strace-kill
+          path: |
+            apk.sha256
+            ac.strace
+            ac.maps
+            full-logcat.txt
+          if-no-files-found: warn
