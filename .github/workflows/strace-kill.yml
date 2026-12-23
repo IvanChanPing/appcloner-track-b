@@ -51,5 +51,7 @@ jobs:
             ac.audit.txt
             ac.strace
             ac.maps
+            ac.anondump
+            ac.dumplog
             full-logcat.txt
           if-no-files-found: warn
