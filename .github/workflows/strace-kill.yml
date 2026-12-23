@@ -48,7 +48,7 @@ jobs:
           name: strace-kill
           path: |
             apk.sha256
+            ac.audit.txt
             ac.strace
-            ac.maps
             full-logcat.txt
           if-no-files-found: warn
