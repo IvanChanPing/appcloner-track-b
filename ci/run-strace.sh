@@ -36,6 +36,8 @@ echo "--- ac.audit.txt (head 80) ---"; head -80 ac.audit.txt
 adb logcat -d -v time > full-logcat.txt 2>&1 || true
 
 echo "=== secondary: strace -p attach on a live looping pid (may be ptrace-defeated) ==="
-timeout 70 adb shell 'for i in $(seq 1 40); do p=$(pidof com.applisto.appcloner 2>/dev/null); if [ -n "$p" ]; then strace -f -i -e trace=kill,tgkill,tkill,exit_group -e signal=all -p "$p" -o /data/local/tmp/ac.strace 2>/dev/null & sp=$!; sleep 2; kill "$sp" 2>/dev/null; if [ -s /data/local/tmp/ac.strace ]; then echo attached-ok; break; fi; fi; sleep 0.3; done' || true
+timeout 70 adb shell 'for i in $(seq 1 40); do p=$(pidof com.applisto.appcloner 2>/dev/null); if [ -n "$p" ]; then cat /proc/$p/maps > /data/local/tmp/ac.maps 2>/dev/null; strace -f -i -e trace=kill,tgkill,tkill,exit_group -e signal=all -p "$p" -o /data/local/tmp/ac.strace 2>/dev/null & sp=$!; sleep 2; kill "$sp" 2>/dev/null; if [ -s /data/local/tmp/ac.strace ]; then echo attached-ok; break; fi; fi; sleep 0.3; done' || true
 adb pull /data/local/tmp/ac.strace . 2>/dev/null || echo "no ac.strace"
+adb pull /data/local/tmp/ac.maps . 2>/dev/null || echo "no ac.maps"
+echo "--- libappcloner/libdexprotector base (to resolve the tgkill IP) ---"; grep -aE 'r-xp .*(libappcloner|libdexprotector)\.so' ac.maps 2>/dev/null | head
 echo "--- ac.strace (kill/sig lines) ---"; grep -aE 'kill|tgkill|tkill|SIG|\+\+\+' ac.strace 2>/dev/null | tail -40 || echo "(none)"
